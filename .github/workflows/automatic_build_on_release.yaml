@@ -24,19 +24,19 @@ jobs:
         path: '.'
     - name: Prepare Binaries
       run: |
-        VER=$(git describe --tags --always)
+        if [[ "${GITHUB_REF}" == refs/tags/* ]]; then VER="${GITHUB_REF_NAME}"; else VER=$(git describe --tags --abbrev=0 2>/dev/null || git describe --tags --always); fi
         sudo chown -R $USER:$USER build
         python3 -m venv /tmp/esptool-venv
         /tmp/esptool-venv/bin/pip install esptool
         cd build
-        /tmp/esptool-venv/bin/esptool --chip ${{ matrix.target }} merge-bin -o "${VER}-${{ matrix.target }}-merged.bin" @flash_args
+        /tmp/esptool-venv/bin/esptool --chip ${{ matrix.target }} merge-bin -o "${VER}-${{ matrix.target }}-factory-default.bin" @flash_args
         cp BluePoison-Monitor.bin "${VER}-${{ matrix.target }}-ota.bin"
     - name: Upload Intermediary Artifacts
       uses: actions/upload-artifact@v4
       with:
         name: ${{ matrix.target }}-binary
         path: |
-          build/*-${{ matrix.target }}-merged.bin
+          build/*-${{ matrix.target }}-factory-default.bin
           build/*-${{ matrix.target }}-ota.bin
 
   publish-release:
@@ -87,8 +87,8 @@ jobs:
         {
           echo "## Flashing Instructions"
           echo ""
-          echo "- **\`merged.bin\`**: Flashed via USB and **will wipe all flash** (use for first-time installs or partition layout changes):"
-          echo "  \`esptool --chip <esp32c3|esp32c5|esp32c6|esp32s3> write-flash 0x0 ${TAG}-<target>-merged.bin\`"
+          echo "- **\`factory-default.bin\`**: Flashed via USB and **will wipe all flash** (use for first-time installs or partition layout changes):"
+          echo "  \`esptool --chip <esp32c3|esp32c5|esp32c6|esp32s3> write-flash 0x0 ${TAG}-<target>-factory-default.bin\`"
           echo "- **\`ota.bin\`**: Flashed from the setup web page (press **BOOT** -> connect to \`BluePoison\` Wi-Fi -> \`http://192.168.4.1/\`) and **only updates the app firmware**, preserving NVS settings."
           echo ""
           echo "## Release Notes"
@@ -115,5 +115,5 @@ jobs:
         generate_release_notes: true
         body_path: release_notes.md
         files: |
-          *-merged.bin
+          *-factory-default.bin
           *-ota.bin
