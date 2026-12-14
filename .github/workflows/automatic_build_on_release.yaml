@@ -1,0 +1,119 @@
+name: ESP-IDF Automatic Build on Release
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [esp32c3, esp32c5, esp32c6, esp32s3]
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: 'recursive'
+        fetch-depth: 0
+    - name: Build with ESP-IDF
+      uses: espressif/esp-idf-ci-action@v1
+      with:
+        esp_idf_version: v5.5.5
+        target: ${{ matrix.target }}
+        path: '.'
+    - name: Prepare Binaries
+      run: |
+        VER=$(git describe --tags --always)
+        sudo chown -R $USER:$USER build
+        python3 -m venv /tmp/esptool-venv
+        /tmp/esptool-venv/bin/pip install esptool
+        cd build
+        /tmp/esptool-venv/bin/esptool --chip ${{ matrix.target }} merge-bin -o "${VER}-${{ matrix.target }}-merged.bin" @flash_args
+        cp BluePoison-Monitor.bin "${VER}-${{ matrix.target }}-ota.bin"
+    - name: Upload Intermediary Artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.target }}-binary
+        path: |
+          build/*-${{ matrix.target }}-merged.bin
+          build/*-${{ matrix.target }}-ota.bin
+
+  publish-release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Check Release Target
+      id: meta
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+          TAG="${GITHUB_REF_NAME}"
+          PUBLISH="true"
+        else
+          TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
+          if [ -z "$TAG" ]; then
+            echo "No tags found; skipping release."
+            PUBLISH="false"
+          elif gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release for latest tag ($TAG) already exists; skipping release."
+            PUBLISH="false"
+          else
+            echo "No release found for latest tag ($TAG); publishing release."
+            PUBLISH="true"
+          fi
+        fi
+        echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+        echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+    - name: Download All Artifacts
+      if: steps.meta.outputs.publish == 'true'
+      uses: actions/download-artifact@v4
+      with:
+        pattern: '*-binary'
+        merge-multiple: true
+    - name: Build Release Notes
+      if: steps.meta.outputs.publish == 'true'
+      run: |
+        TAG="${{ steps.meta.outputs.tag }}"
+        PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+        TAG_TYPE=$(git for-each-ref --format='%(objecttype)' "refs/tags/${TAG}")
+        {
+          echo "## Flashing Instructions"
+          echo ""
+          echo "- **\`merged.bin\`**: Flashed via USB and **will wipe all flash** (use for first-time installs or partition layout changes):"
+          echo "  \`esptool --chip <esp32c3|esp32c5|esp32c6|esp32s3> write-flash 0x0 ${TAG}-<target>-merged.bin\`"
+          echo "- **\`ota.bin\`**: Flashed from the setup web page (press **BOOT** -> connect to \`BluePoison\` Wi-Fi -> \`http://192.168.4.1/\`) and **only updates the app firmware**, preserving NVS settings."
+          echo ""
+          echo "## Release Notes"
+          echo ""
+          if [ "$TAG_TYPE" = "tag" ]; then
+            TAG_MSG=$(git for-each-ref --format='%(contents)' "refs/tags/${TAG}" | sed '/^-----BEGIN PGP SIGNATURE-----/,$d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
+            if [ -n "$TAG_MSG" ]; then
+              echo "$TAG_MSG"
+              echo ""
+            fi
+          fi
+          if [ -n "$PREV_TAG" ]; then
+            git log --no-merges --pretty=format:"- %s (%h)" "${PREV_TAG}..${TAG}"
+          else
+            git log --no-merges -n 20 --pretty=format:"- %s (%h)" "${TAG}"
+          fi
+          echo ""
+        } > release_notes.md
+    - name: Create GitHub Release
+      if: steps.meta.outputs.publish == 'true'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ steps.meta.outputs.tag }}
+        generate_release_notes: true
+        body_path: release_notes.md
+        files: |
+          *-merged.bin
+          *-ota.bin
