@@ -102,7 +102,7 @@ static const char WEB_CONFIG_HTML[] =
 "</div>"
 "<div class='card' style='margin-top:16px'>"
 "<h2>Firmware Update (OTA)</h2>"
-"<p class='explain' id='otaVer'>Upload compiled .bin (build/BluePoison-Monitor.bin)</p>"
+"<p class='explain' id='otaVer'>Upload compiled .bin (build/Blue-Poison.bin)</p>"
 "<div class='row'>"
 "<input type='file' id='otaFile' accept='.bin,application/octet-stream'>"
 "<button class='warn' id='otaBtn' onclick='uploadOta()'>Upload &amp; Flash Firmware</button>"

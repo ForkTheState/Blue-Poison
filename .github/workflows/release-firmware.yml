@@ -24,13 +24,15 @@ jobs:
         path: '.'
     - name: Prepare Binaries
       run: |
+        PROJECT="${GITHUB_REPOSITORY#*/}"
         if [[ "${GITHUB_REF}" == refs/tags/* ]]; then VER="${GITHUB_REF_NAME}"; else VER=$(git describe --tags --abbrev=0 2>/dev/null || git describe --tags --always); fi
         sudo chown -R $USER:$USER build
         python3 -m venv /tmp/esptool-venv
         /tmp/esptool-venv/bin/pip install esptool
         cd build
-        /tmp/esptool-venv/bin/esptool --chip ${{ matrix.target }} merge-bin -o "${VER}-${{ matrix.target }}-factory-default.bin" @flash_args
-        cp BluePoison-Monitor.bin "${VER}-${{ matrix.target }}-ota.bin"
+        APP_BIN=$(python3 -c 'import json; print(json.load(open("project_description.json"))["app_bin"])')
+        /tmp/esptool-venv/bin/esptool --chip ${{ matrix.target }} merge-bin -o "${PROJECT}-${VER}-${{ matrix.target }}-factory-default.bin" @flash_args
+        cp "${APP_BIN}" "${PROJECT}-${VER}-${{ matrix.target }}-ota.bin"
     - name: Upload Intermediary Artifacts
       uses: actions/upload-artifact@v4
       with:
@@ -81,6 +83,7 @@ jobs:
     - name: Build Release Notes
       if: steps.meta.outputs.publish == 'true'
       run: |
+        PROJECT="${GITHUB_REPOSITORY#*/}"
         TAG="${{ steps.meta.outputs.tag }}"
         PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
         TAG_TYPE=$(git for-each-ref --format='%(objecttype)' "refs/tags/${TAG}")
@@ -88,7 +91,7 @@ jobs:
           echo "## Flashing Instructions"
           echo ""
           echo "- **\`factory-default.bin\`**: Flashed via USB and **will wipe all flash** (use for first-time installs or partition layout changes):"
-          echo "  \`esptool --chip <esp32c3|esp32c5|esp32c6|esp32s3> write-flash 0x0 ${TAG}-<target>-factory-default.bin\`"
+          echo "  \`esptool --chip <esp32c3|esp32c5|esp32c6|esp32s3> write-flash 0x0 ${PROJECT}-${TAG}-<target>-factory-default.bin\`"
           echo "- **\`ota.bin\`**: Flashed from the setup web page (press **BOOT** -> connect to \`BluePoison\` Wi-Fi -> \`http://192.168.4.1/\`) and **only updates the app firmware**, preserving NVS settings."
           echo ""
           echo "## Release Notes"
